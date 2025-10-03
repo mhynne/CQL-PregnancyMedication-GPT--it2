@@ -1,1 +1,1 @@
-Can you evaluate the CQL in MedicationPregnancySafety.cql and suggest improvements based on the best practices in this webpage https://github.com/cqframework/CQL-Formatting-and-Usage-Wiki
+Can you evaluate the CQL and suggest improvements based on the best practices in this webpage https://github.com/cqframework/CQL-Formatting-and-Usage-Wiki

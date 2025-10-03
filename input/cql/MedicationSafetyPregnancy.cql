@@ -34,7 +34,14 @@ context Patient
 
 // Helper: Check if a CodeableConcept has a coding with the given system and code
 define function "HasCoding"(cc FHIR.CodeableConcept, system String, code String):
-  exists (cc.coding C where C.system.value = system and C.code.value = code)
+  cc is not null and exists (cc.coding C where C.system.value = system and C.code.value = code)
+
+// Helper: Produce a display string for a medication CodeableConcept
+define function "MedicationDisplay"(cc FHIR.CodeableConcept):
+  if cc is null then null
+  else Coalesce(cc.text.value,
+                (First(cc.coding)).display.value,
+                (First(cc.coding)).code.value)
 
 // ------------------------------------------------------------
 // Pregnancy Detection
@@ -47,13 +54,22 @@ define function "HasCoding"(cc FHIR.CodeableConcept, system String, code String)
 
 define "PregnancyObservations":
   [Observation] O
-    where "HasCoding"(O.code, 'http://loinc.org', '21006-3')
+    where O.status.value in { 'final', 'amended', 'corrected' }
+      and "HasCoding"(O.code, 'http://loinc.org', '21006-3')
       and O.value is FHIR.CodeableConcept
       and "HasCoding"(O.value as FHIR.CodeableConcept, 'http://snomed.info/sct', '77386006')
 
-// Patient considered pregnant if at least one qualifying Observation exists
+// Prefer the most recent qualifying pregnancy Observation (if multiple exist)
+define "LatestPregnancyObservation":
+  First(
+    "PregnancyObservations" O
+      return Tuple{ obs: O, eff: end of FHIRCommon.ToInterval(O.effective) }
+      sort by eff desc
+  ).obs
+
+// Patient considered pregnant if a qualifying Observation exists (use latest if needed)
 define "IsPregnant":
-  exists "PregnancyObservations"
+  "LatestPregnancyObservation" is not null
 
 // ------------------------------------------------------------
 // Medication Retrieval (skeleton placeholder)
@@ -65,6 +81,7 @@ define "IsPregnant":
 define "ActiveMedicationRequests":
   [MedicationRequest] R
     where R.status.value = 'active'
+      and R.intent.value = 'order'
       and R.medication is FHIR.CodeableConcept
 
 // ------------------------------------------------------------
@@ -140,12 +157,10 @@ define "PregnancyMedicationAdvisories":
   if not "IsPregnant" then
     {} as List<Tuple{ medication String, classification String, advice String }>
   else
-    flatten(
+    distinct flatten(
       "ActiveMedicationRequests" R
         let medCC: (R.medication as FHIR.CodeableConcept),
-            medName: Coalesce(medCC.text.value,
-                               (First(medCC.coding)).display.value,
-                               (First(medCC.coding)).code.value)
+            medName: "MedicationDisplay"(medCC)
         return medCC.coding C
           let mapped: "RiskFor"(FHIRHelpers.ToCode(C))
           where mapped is not null
